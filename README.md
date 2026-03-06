@@ -10,8 +10,24 @@ A Next.js + Supabase application that ingests meeting notes into a structured da
 - **Supabase** (PostgreSQL)
 - **Tailwind CSS**
 - **tsx** (for running ingestion scripts)
+- **Vitest** (unit + API route tests)
 
 ---
+
+## Tests
+
+```bash
+npm test                # run all tests once
+npm run test:watch      # watch mode (re-runs on save)
+npm run test:coverage   # with coverage report
+```
+
+| Suite | File | What it covers |
+|---|---|---|
+| Chunker | `tests/chunker.test.ts` | Single/multi chunk, paragraph/sentence/word boundaries, no infinite loop, sequential indices |
+| PDF reader | `tests/pdf-reader.test.ts` | `parseFilename` (standard format, unicode, year inference), `detectSource` (all sources) |
+| `POST /api/projects` | `tests/api/projects.test.ts` | Missing fields, empty strings, 100-char limit, non-string input, whitespace trim |
+| `PATCH /api/meetings/[id]` | `tests/api/meetings.test.ts` | Invalid UUID, numeric, `null`, `undefined`, valid UUID |
 
 ## Table Schema
 

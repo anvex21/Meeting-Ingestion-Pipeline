@@ -13,7 +13,7 @@ const MONTH_MAP: Record<string, number> = {
   july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
 };
 
-function detectSource(text: string): InsertMeeting["source"] {
+export function detectSource(text: string): InsertMeeting["source"] {
   const lower = text.toLowerCase();
   if (lower.includes("fathom.video")) return "fathom";
   if (lower.includes("zoom.us")) return "zoom";
@@ -22,7 +22,7 @@ function detectSource(text: string): InsertMeeting["source"] {
   return "other";
 }
 
-function parseFilename(filename: string): { title: string; meeting_date: string } {
+export function parseFilename(filename: string): { title: string; meeting_date: string } {
   const base = filename.replace(/\.pdf$/i, "");
 
   const dateMatch = base.match(
