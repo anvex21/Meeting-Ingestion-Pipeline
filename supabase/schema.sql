@@ -40,9 +40,11 @@ create table if not exists notes (
   meeting_id      uuid not null references meetings(id) on delete cascade,
   summary         text,
   action_items    jsonb default '[]'::jsonb,
+  decisions       jsonb default '[]'::jsonb,
   key_takeaways   jsonb default '[]'::jsonb,
   topics          jsonb default '[]'::jsonb,
   next_steps      jsonb default '[]'::jsonb,
+  llm_raw         text,
   created_at      timestamptz not null default now()
 );
 
@@ -72,3 +74,11 @@ create index if not exists transcript_chunks_meeting_id_idx on transcript_chunks
 alter table meetings drop constraint if exists meetings_source_check;
 alter table meetings add constraint meetings_source_check
   check (source in ('manual', 'zoom', 'teams', 'google_meet', 'fathom', 'other'));
+
+-- v3 — Add unique constraint on projects.name
+-- Required for seed-projects upsert to work correctly
+alter table projects add constraint if not exists projects_name_unique unique (name);
+
+-- v4 — Add decisions and llm_raw to notes
+alter table notes add column if not exists decisions  jsonb default '[]'::jsonb;
+alter table notes add column if not exists llm_raw    text;

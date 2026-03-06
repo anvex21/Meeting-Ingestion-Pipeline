@@ -74,9 +74,11 @@ export type Database = {
           meeting_id: string;
           summary: string | null;
           action_items: Json;
+          decisions: Json;
           key_takeaways: Json;
           topics: Json;
           next_steps: Json;
+          llm_raw: string | null;
           created_at: string;
         };
         Insert: {
@@ -84,9 +86,11 @@ export type Database = {
           meeting_id: string;
           summary?: string | null;
           action_items?: Json;
+          decisions?: Json;
           key_takeaways?: Json;
           topics?: Json;
           next_steps?: Json;
+          llm_raw?: string | null;
           created_at?: string;
         };
         Update: {
@@ -94,9 +98,11 @@ export type Database = {
           meeting_id?: string;
           summary?: string | null;
           action_items?: Json;
+          decisions?: Json;
           key_takeaways?: Json;
           topics?: Json;
           next_steps?: Json;
+          llm_raw?: string | null;
           created_at?: string;
         };
         Relationships: [];
