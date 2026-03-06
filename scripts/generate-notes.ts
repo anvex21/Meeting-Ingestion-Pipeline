@@ -4,9 +4,15 @@ import { resolve } from "path";
 config({ path: resolve(process.cwd(), ".env.local") });
 
 import { createSupabaseClient } from "../lib/supabase-factory";
-import { generateNotes } from "../lib/notes-generator";
+import { generateNotes, LLMProvider } from "../lib/notes-generator";
 
 const supabase = createSupabaseClient();
+
+const PROVIDERS: LLMProvider[] = ["openai", "groq"];
+
+// Groq free tier: 12,000 TPM. Each request uses ~10,000+ tokens, so we need
+// at least 30 seconds between Groq calls to avoid the TPM rate limit.
+const GROQ_INTER_REQUEST_DELAY_MS = 32_000;
 
 // Parse --meeting-id flag
 const meetingIdArg = (() => {
@@ -29,51 +35,65 @@ async function processOne(meetingId: string): Promise<void> {
     return;
   }
 
-  // Check if notes already exist
+  // Check which providers already have notes for this meeting
   const { data: existing } = await supabase
     .from("notes")
-    .select("id")
-    .eq("meeting_id", meetingId)
-    .limit(1);
+    .select("provider")
+    .eq("meeting_id", meetingId);
 
-  if (existing && existing.length > 0) {
-    console.log(`  Skipped: notes already exist for "${meeting.title}"`);
+  const existingProviders = new Set((existing ?? []).map((n) => n.provider));
+  const pendingProviders = PROVIDERS.filter((p) => !existingProviders.has(p));
+
+  if (pendingProviders.length === 0) {
+    console.log(`  Skipped: notes already exist for "${meeting.title}" from all providers`);
     return;
   }
 
   console.log(`  Processing: ${meeting.title} (${meeting.id})`);
 
-  const { notes, llm_raw, truncated } = await generateNotes(
-    meeting.raw_transcript,
-    meeting.title
-  );
+  for (const provider of pendingProviders) {
+    console.log(`    Provider: ${provider}`);
 
-  if (truncated) console.warn("  WARNING: Transcript was truncated before processing.");
+    let notes, llm_raw, truncated;
+    try {
+      ({ notes, llm_raw, truncated } = await generateNotes(
+        meeting.raw_transcript,
+        meeting.title,
+        provider
+      ));
+    } catch (err) {
+      console.error(`    ERROR [${provider}]: ${err instanceof Error ? err.message : "Unknown error"}`);
+      continue;
+    }
 
-  const { error: insertError } = await supabase.from("notes").insert({
-    meeting_id: meeting.id,
-    summary: notes.summary,
-    action_items: notes.action_items,
-    decisions: notes.decisions,
-    key_takeaways: notes.key_takeaways,
-    topics: notes.topics,
-    next_steps: notes.next_steps,
-    llm_raw,
-  });
+    if (truncated) console.warn(`    WARNING [${provider}]: Transcript was truncated before processing.`);
 
-  if (insertError) {
-    console.error(`  ERROR: Failed to store notes — ${insertError.message}`);
-    return;
+    const { error: insertError } = await supabase.from("notes").insert({
+      meeting_id: meeting.id,
+      provider,
+      summary: notes.summary,
+      action_items: notes.action_items,
+      decisions: notes.decisions,
+      key_takeaways: notes.key_takeaways,
+      topics: notes.topics,
+      next_steps: notes.next_steps,
+      llm_raw,
+    });
+
+    if (insertError) {
+      console.error(`    ERROR [${provider}]: Failed to store notes — ${insertError.message}`);
+      continue;
+    }
+
+    console.log(`    ✓ Notes stored [${provider}]`);
+    console.log(`      Topics:       ${notes.topics.join(", ") || "(none)"}`);
+    console.log(`      Action items: ${notes.action_items.length}`);
+    console.log(`      Decisions:    ${notes.decisions.length}`);
   }
-
-  console.log(`  ✓ Notes stored`);
-  console.log(`    Topics:       ${notes.topics.join(", ") || "(none)"}`);
-  console.log(`    Action items: ${notes.action_items.length}`);
-  console.log(`    Decisions:    ${notes.decisions.length}`);
 }
 
 async function processAll(): Promise<void> {
-  // Fetch meetings that have no notes yet
+  // Fetch all meetings
   const { data: meetings, error } = await supabase
     .from("meetings")
     .select("id, title")
@@ -84,23 +104,30 @@ async function processAll(): Promise<void> {
     return;
   }
 
-  // Filter out meetings that already have notes
+  // Existing notes, keyed by meeting_id::provider
   const { data: existingNotes } = await supabase
     .from("notes")
-    .select("meeting_id");
+    .select("meeting_id, provider");
 
-  const notedIds = new Set((existingNotes ?? []).map((n) => n.meeting_id));
-  const pending = meetings.filter((m) => !notedIds.has(m.id));
+  const notedKeys = new Set((existingNotes ?? []).map((n) => `${n.meeting_id}::${n.provider}`));
+
+  const pending = meetings.filter((m) =>
+    PROVIDERS.some((p) => !notedKeys.has(`${m.id}::${p}`))
+  );
 
   if (pending.length === 0) {
-    console.log("All meetings already have notes.");
+    console.log("All meetings already have notes from all providers.");
     return;
   }
 
-  console.log(`\nProcessing ${pending.length} meeting(s) without notes...\n`);
+  console.log(`\nProcessing ${pending.length} meeting(s) with missing notes...\n`);
 
-  for (const meeting of pending) {
-    await processOne(meeting.id);
+  for (let i = 0; i < pending.length; i++) {
+    await processOne(pending[i].id);
+    if (i < pending.length - 1) {
+      console.log(`\n  Waiting ${GROQ_INTER_REQUEST_DELAY_MS / 1000}s before next meeting (Groq TPM limit)...\n`);
+      await new Promise((r) => setTimeout(r, GROQ_INTER_REQUEST_DELAY_MS));
+    }
   }
 }
 

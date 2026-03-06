@@ -38,6 +38,7 @@ create index if not exists meetings_meeting_date_idx on meetings(meeting_date de
 create table if not exists notes (
   id              uuid primary key default gen_random_uuid(),
   meeting_id      uuid not null references meetings(id) on delete cascade,
+  provider        text not null default 'openai',
   summary         text,
   action_items    jsonb default '[]'::jsonb,
   decisions       jsonb default '[]'::jsonb,
@@ -79,6 +80,9 @@ alter table meetings add constraint meetings_source_check
 -- Required for seed-projects upsert to work correctly
 alter table projects add constraint if not exists projects_name_unique unique (name);
 
--- v4 — Add decisions and llm_raw to notes
-alter table notes add column if not exists decisions  jsonb default '[]'::jsonb;
-alter table notes add column if not exists llm_raw    text;
+-- v5 — Add provider column to notes (tracks which LLM generated the row)
+alter table notes add column if not exists provider text not null default 'openai';
+create unique index if not exists notes_meeting_provider_idx on notes(meeting_id, provider);
+
+-- v6 — Drop old single-meeting unique constraint that blocks multiple providers per meeting
+alter table notes drop constraint if exists notes_meeting_id_unique;

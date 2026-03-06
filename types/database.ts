@@ -72,6 +72,7 @@ export type Database = {
         Row: {
           id: string;
           meeting_id: string;
+          provider: string;
           summary: string | null;
           action_items: Json;
           decisions: Json;
@@ -84,6 +85,7 @@ export type Database = {
         Insert: {
           id?: string;
           meeting_id: string;
+          provider?: string;
           summary?: string | null;
           action_items?: Json;
           decisions?: Json;
@@ -96,6 +98,7 @@ export type Database = {
         Update: {
           id?: string;
           meeting_id?: string;
+          provider?: string;
           summary?: string | null;
           action_items?: Json;
           decisions?: Json;

@@ -1,5 +1,8 @@
 import { ChatOpenAI } from "@langchain/openai";
+import { ChatGroq } from "@langchain/groq";
 import { z } from "zod";
+
+export type LLMProvider = "openai" | "groq";
 
 // Output schema
 
@@ -27,7 +30,11 @@ export type GeneratedNotes = z.infer<typeof NotesSchema>;
 
 
 export const MIN_TRANSCRIPT_CHARS = 50;
-export const MAX_TRANSCRIPT_CHARS = 50_000; // ~12,500 tokens — safe for all Gemini models
+export const MAX_TRANSCRIPT_CHARS = 50_000; // ~12,500 tokens — safe for OpenAI/Gemini
+// Groq free tier hard limit is ~12,000 tokens per request (input + output).
+// Cyrillic/Bulgarian text tokenizes at ~2 chars/token, so 20,000 chars ≈ 10,000 tokens.
+// With ~400 prompt tokens + ~800 response tokens, total stays well under 12,000.
+export const MAX_TRANSCRIPT_CHARS_GROQ = 20_000;
 
 // Retry
 
@@ -154,7 +161,8 @@ export interface GenerateNotesResult {
 
 export async function generateNotes(
   transcript: string,
-  meetingTitle: string
+  meetingTitle: string,
+  provider: LLMProvider = "openai"
 ): Promise<GenerateNotesResult> {
   // Edge case: transcript too short
   if (transcript.trim().length < MIN_TRANSCRIPT_CHARS) {
@@ -170,23 +178,36 @@ export async function generateNotes(
   }
 
   // Edge case: transcript too long — truncate with a notice in the prompt
-  const truncated = transcript.length > MAX_TRANSCRIPT_CHARS;
+  const maxChars = provider === "groq" ? MAX_TRANSCRIPT_CHARS_GROQ : MAX_TRANSCRIPT_CHARS;
+  const truncated = transcript.length > maxChars;
   const workingTranscript = truncated
-    ? transcript.slice(0, MAX_TRANSCRIPT_CHARS)
+    ? transcript.slice(0, maxChars)
     : transcript;
   const truncationNote = truncated
-    ? `\n\n[Note: transcript was truncated to ${MAX_TRANSCRIPT_CHARS.toLocaleString()} characters for processing.]`
+    ? `\n\n[Note: transcript was truncated to ${maxChars.toLocaleString()} characters for processing.]`
     : "";
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Missing OPENAI_API_KEY environment variable");
+  let model: { invoke: (prompt: string) => Promise<{ content: unknown }> };
 
-  const model = new ChatOpenAI({
-    model: "gpt-4o",
-    apiKey,
-    temperature: 0,
-    maxRetries: 0,
-  });
+  if (provider === "groq") {
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) throw new Error("Missing GROQ_API_KEY environment variable");
+    model = new ChatGroq({
+      model: "llama-3.3-70b-versatile",
+      apiKey,
+      temperature: 0,
+      maxRetries: 0,
+    });
+  } else {
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) throw new Error("Missing OPENAI_API_KEY environment variable");
+    model = new ChatOpenAI({
+      model: "gpt-4o",
+      apiKey,
+      temperature: 0,
+      maxRetries: 0,
+    });
+  }
 
   const prompt = buildPrompt(meetingTitle, workingTranscript, truncationNote);
 

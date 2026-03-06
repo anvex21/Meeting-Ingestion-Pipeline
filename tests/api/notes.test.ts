@@ -75,7 +75,7 @@ describe("POST /api/notes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns 409 when notes already exist", async () => {
+  it("returns 409 when notes already exist from all providers", async () => {
     mockFrom.mockImplementation((table: string) => {
       if (table === "meetings") {
         return {
@@ -89,12 +89,35 @@ describe("POST /api/notes", () => {
           }),
         };
       }
-      // notes table — existing row found
+      // notes table — both providers already have rows
       return {
         select: () => ({
           eq: () => ({
-            limit: async () => ({ data: [{ id: "existing-note-id" }], error: null }),
+            then: undefined,
+            // return async array directly
+            [Symbol.asyncIterator]: undefined,
           }),
+        }),
+      };
+    });
+
+    // Simulate existing notes for both providers
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "meetings") {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: { id: VALID_UUID, title: "Test", raw_transcript: "text" },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      return {
+        select: () => ({
+          eq: async () => ({ data: [{ provider: "openai" }, { provider: "groq" }], error: null }),
         }),
       };
     });
@@ -119,7 +142,7 @@ describe("POST /api/notes", () => {
       }
       return {
         select: () => ({
-          eq: () => ({ limit: async () => ({ data: [], error: null }) }),
+          eq: async () => ({ data: [], error: null }),
         }),
       };
     });
@@ -130,7 +153,8 @@ describe("POST /api/notes", () => {
     expect(res.status).toBe(502);
   });
 
-  it("returns 201 on success", async () => {
+  it("returns 201 on success with notes_ids for both providers", async () => {
+    let insertCallCount = 0;
     mockFrom.mockImplementation((table: string) => {
       if (table === "meetings") {
         return {
@@ -147,11 +171,14 @@ describe("POST /api/notes", () => {
       if (table === "notes") {
         return {
           select: () => ({
-            eq: () => ({ limit: async () => ({ data: [], error: null }) }),
+            eq: async () => ({ data: [], error: null }),
           }),
           insert: () => ({
             select: () => ({
-              single: async () => ({ data: { id: "new-note-id" }, error: null }),
+              single: async () => {
+                insertCallCount++;
+                return { data: { id: `note-id-${insertCallCount}` }, error: null };
+              },
             }),
           }),
         };
@@ -167,18 +194,17 @@ describe("POST /api/notes", () => {
     const res = await postNotes(makeRequest({ meeting_id: VALID_UUID }));
     expect(res.status).toBe(201);
     const body = await res.json();
-    expect(body.notes_id).toBe("new-note-id");
+    expect(body.notes_ids).toBeDefined();
+    expect(Object.keys(body.notes_ids)).toHaveLength(2);
   });
 });
-
-// POST /api/notes/generate-all
 
 describe("POST /api/notes/generate-all", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("returns 200 with processed:0 when all meetings have notes", async () => {
+  it("returns 200 with processed:0 when all meetings have notes from all providers", async () => {
     mockFrom.mockImplementation((table: string) => {
       if (table === "meetings") {
         return {
@@ -190,9 +216,15 @@ describe("POST /api/notes/generate-all", () => {
           }),
         };
       }
-      // notes table — already has entry
+      // notes table — both providers already covered
       return {
-        select: async () => ({ data: [{ meeting_id: VALID_UUID }], error: null }),
+        select: async () => ({
+          data: [
+            { meeting_id: VALID_UUID, provider: "openai" },
+            { meeting_id: VALID_UUID, provider: "groq" },
+          ],
+          error: null,
+        }),
       };
     });
 
@@ -213,7 +245,7 @@ describe("POST /api/notes/generate-all", () => {
     expect(res.status).toBe(500);
   });
 
-  it("records errors per meeting without stopping batch", async () => {
+  it("records errors per meeting/provider without stopping batch", async () => {
     mockFrom.mockImplementation((table: string) => {
       if (table === "meetings") {
         return {
@@ -237,7 +269,7 @@ describe("POST /api/notes/generate-all", () => {
 
     const res = await postGenerateAll();
     const body = await res.json();
-    expect(body.failed).toBe(1);
-    expect(body.results[0].status).toBe("error");
+    expect(body.failed).toBe(2); // both openai and groq failed
+    expect(body.results.every((r: { status: string }) => r.status === "error")).toBe(true);
   });
 });

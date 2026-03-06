@@ -11,6 +11,7 @@ A Next.js + Supabase application that ingests meeting notes into a structured da
 - **Tailwind CSS**
 - **tsx** (for running ingestion scripts)
 - **Vitest** (unit + API route tests)
+- **OpenAI gpt-4o** + **Groq llama-3.3-70b-versatile** (notes generation)
 
 ---
 
@@ -28,9 +29,9 @@ npm run test:coverage   # with coverage report
 | PDF reader | `tests/pdf-reader.test.ts` | `parseFilename` (standard format, unicode, year inference), `detectSource` (all sources) |
 | `POST /api/projects` | `tests/api/projects.test.ts` | Missing fields, empty strings, 100-char limit, non-string input, whitespace trim |
 | `PATCH /api/meetings/[id]` | `tests/api/meetings.test.ts` | Invalid UUID, numeric, `null`, `undefined`, valid UUID |
-| Notes generator | `tests/notes-generator.test.ts` | `repairAndParse`, `extractJsonFromText`, `deduplicateActionItems`, `buildPrompt`, `withRetry`, `generateNotes` (short transcript, truncation, dedup, fallback path, missing API key) |
-| `POST /api/notes` | `tests/api/notes.test.ts` | Missing/invalid UUID, 404 meeting not found, 409 conflict, 502 LLM failure, 201 success |
-| `POST /api/notes/generate-all` | `tests/api/notes.test.ts` | All meetings already noted, DB error, per-meeting error recorded without stopping batch |
+| Notes generator | `tests/notes-generator.test.ts` | `repairAndParse`, `extractJsonFromText`, `deduplicateActionItems`, `buildPrompt`, `withRetry`, `generateNotes` (short transcript, truncation, dedup, fallback path, missing API key, OpenAI vs Groq provider dispatch) |
+| `POST /api/notes` | `tests/api/notes.test.ts` | Missing/invalid UUID, 404 meeting not found, 409 conflict (both providers exist), 502 LLM failure, 201 success with dual `notes_ids` |
+| `POST /api/notes/generate-all` | `tests/api/notes.test.ts` | All meetings already noted for all providers, DB error, per-meeting/provider error recorded without stopping batch |
 
 ## Table Schema
 
@@ -58,6 +59,7 @@ npm run test:coverage   # with coverage report
 |---|---|---|
 | `id` | uuid | Primary key |
 | `meeting_id` | uuid | FK → `meetings.id` |
+| `provider` | text | `openai` or `groq` — which LLM generated this row |
 | `summary` | text | |
 | `action_items` | jsonb | `[{ text, owner, due_date }]` |
 | `decisions` | jsonb | Array of strings |
@@ -66,6 +68,8 @@ npm run test:coverage   # with coverage report
 | `next_steps` | jsonb | `[{ text, owner }]` |
 | `llm_raw` | text | Raw LLM response (JSON string) |
 | `created_at` | timestamptz | Default `now()` |
+
+> Each meeting has **two rows** in `notes` — one per provider. The combination `(meeting_id, provider)` is unique.
 
 ### `transcript_chunks`
 | Column | Type | Notes |
@@ -104,7 +108,8 @@ Edit `.env.local`:
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key-here
-OPENAI_API_KEY=your-openai-api-key-here   # required for notes generation
+OPENAI_API_KEY=your-openai-api-key-here   # required for notes generation (gpt-4o)
+GROQ_API_KEY=your-groq-api-key-here       # required for notes generation (llama-3.3-70b-versatile)
 ```
 
 ### 4. Install Dependencies
@@ -175,19 +180,25 @@ AI TEAM MEETING                         edamame                  Internal
 
 ### 7. Generate Meeting Notes (AI)
 
-Generate structured notes for a single meeting:
+Generate structured notes for a single meeting (runs both providers):
 
 ```bash
 npm run generate-notes -- --meeting-id <uuid>
 ```
 
-Generate notes for **all meetings that don't have notes yet**:
+Generate notes for **all meetings** that are missing notes from any provider:
 
 ```bash
 npm run generate-notes
 ```
 
-> Requires `OPENAI_API_KEY` in `.env.local`. Get a key at [platform.openai.com](https://platform.openai.com/api-keys).
+Each meeting gets **two rows** in the `notes` table — one from **OpenAI gpt-4o** and one from **Groq llama-3.3-70b-versatile**. If a meeting already has a row for one provider but not the other, only the missing provider is called.
+
+> **Requirements:**
+> - `OPENAI_API_KEY` in `.env.local` — get one at [platform.openai.com](https://platform.openai.com/api-keys)
+> - `GROQ_API_KEY` in `.env.local` — get a free key at [console.groq.com/keys](https://console.groq.com/keys)
+>
+> **Rate limiting:** Groq's free tier has a 12,000 TPM limit. The batch script automatically waits 32 seconds between meetings to stay within quota.
 
 ### 8. Run the App
 
@@ -207,8 +218,8 @@ Open [http://localhost:3000](http://localhost:3000) to see the meetings list.
 | `GET` | `/api/projects` | Returns all projects |
 | `POST` | `/api/projects` | Creates a new project (`{ name, org_name }`) |
 | `POST` | `/api/ingest` | Triggers ingestion of PDFs from `meeting-samples/` via HTTP |
-| `POST` | `/api/notes` | Generates notes for a single meeting (`{ meeting_id }`) |
-| `POST` | `/api/notes/generate-all` | Generates notes for all meetings that don't have notes yet |
+| `POST` | `/api/notes` | Generates notes for a single meeting from **both** providers (`{ meeting_id }`). Returns `{ notes_ids: { openai, groq } }`. 409 only if both providers already have notes. |
+| `POST` | `/api/notes/generate-all` | Generates notes for all meetings missing any provider. Per-meeting/provider errors are recorded without stopping the batch. |
 
 ### Example: `GET /api/meetings`
 
@@ -333,14 +344,37 @@ Required for AI-generated meeting notes:
 ```sql
 alter table notes add column if not exists decisions jsonb not null default '[]'::jsonb;
 alter table notes add column if not exists llm_raw text;
-alter table notes add constraint notes_meeting_id_unique unique (meeting_id);
+```
+
+### v5 — Add `provider` column to `notes`
+
+Required for dual-provider (OpenAI + Groq) notes generation:
+
+```sql
+alter table notes add column if not exists provider text not null default 'openai';
+create unique index if not exists notes_meeting_provider_idx on notes(meeting_id, provider);
+```
+
+### v6 — Drop old single-meeting unique constraint
+
+Required if you applied an earlier version of v4 that added `notes_meeting_id_unique`. This constraint blocks the second (Groq) row per meeting:
+
+```sql
+alter table notes drop constraint if exists notes_meeting_id_unique;
 ```
 
 ---
 
 ## Notes Generation
 
-Meeting notes are generated by `lib/notes-generator.ts` using **GPT-4o** via **LangChain** (`@langchain/openai`).
+Meeting notes are generated by `lib/notes-generator.ts` using **two providers in parallel**:
+
+| Provider | Model | Max transcript |
+|---|---|---|
+| `openai` | gpt-4o | 50,000 chars (~12,500 tokens) |
+| `groq` | llama-3.3-70b-versatile | 20,000 chars (~10,000 tokens for Cyrillic/Bulgarian) |
+
+Each meeting gets **one row per provider** in the `notes` table. The `provider` column identifies which LLM generated the row. Both providers use the same prompt and output schema, making their outputs directly comparable.
 
 ### Output schema
 
@@ -373,7 +407,8 @@ The prompt instructs the model to extract the six fields above from the raw tran
 | Scenario | Behaviour |
 |---|---|
 | Transcript < 50 chars | Returns canned minimal notes; no LLM call |
-| Transcript > 50,000 chars | Truncated to 50,000 chars; truncation note added to prompt |
+| Transcript > 50,000 chars (OpenAI) | Truncated to 50,000 chars; truncation note added to prompt |
+| Transcript > 20,000 chars (Groq) | Truncated to 20,000 chars — Groq free tier limit is 12,000 TPM; Cyrillic tokenises at ~2 chars/token |
 | LLM returns invalid JSON | 3-stage repair → Zod parse → error if unrecoverable |
 | Missing owner / due date | Zod `.nullable().default(null)` — silently defaulted |
 | Duplicate action items | Deduplication by normalised lowercase text |

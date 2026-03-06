@@ -210,7 +210,12 @@ vi.mock("@langchain/openai", () => ({
   ChatOpenAI: vi.fn(),
 }));
 
+vi.mock("@langchain/groq", () => ({
+  ChatGroq: vi.fn(),
+}));
+
 import { ChatOpenAI } from "@langchain/openai";
+import { ChatGroq } from "@langchain/groq";
 import { generateNotes } from "../lib/notes-generator";
 
 function setupMock(result: unknown = validLLMResponse) {
@@ -224,6 +229,12 @@ function setupMock(result: unknown = validLLMResponse) {
     return { invoke: mockInvoke };
   } as unknown as typeof ChatOpenAI);
 
+  vi.mocked(ChatGroq).mockImplementation(function (
+    this: unknown
+  ) {
+    return { invoke: mockInvoke };
+  } as unknown as typeof ChatGroq);
+
   return { mockInvoke };
 }
 
@@ -231,6 +242,7 @@ describe("generateNotes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OPENAI_API_KEY = "test-key";
+    process.env.GROQ_API_KEY = "test-groq-key";
     setupMock();
   });
 
@@ -255,6 +267,7 @@ describe("generateNotes", () => {
     expect(llm_raw).toBe("");
     // LLM must not have been called
     expect(ChatOpenAI).not.toHaveBeenCalled();
+    expect(ChatGroq).not.toHaveBeenCalled();
   });
 
   it("sets truncated=true when transcript exceeds MAX_TRANSCRIPT_CHARS", async () => {
@@ -287,6 +300,28 @@ describe("generateNotes", () => {
     const transcript = "word ".repeat(100);
     await expect(generateNotes(transcript, "Meeting")).rejects.toThrow(
       "OPENAI_API_KEY"
+    );
+  });
+
+  it("uses ChatGroq when provider is 'groq'", async () => {
+    const transcript = "Alice: Let's write a spec.\n".repeat(10);
+    await generateNotes(transcript, "Sprint Planning", "groq");
+    expect(ChatGroq).toHaveBeenCalledTimes(1);
+    expect(ChatOpenAI).not.toHaveBeenCalled();
+  });
+
+  it("uses ChatOpenAI when provider is 'openai' (default)", async () => {
+    const transcript = "Alice: Let's write a spec.\n".repeat(10);
+    await generateNotes(transcript, "Sprint Planning", "openai");
+    expect(ChatOpenAI).toHaveBeenCalledTimes(1);
+    expect(ChatGroq).not.toHaveBeenCalled();
+  });
+
+  it("throws when GROQ_API_KEY is missing and provider is 'groq'", async () => {
+    delete process.env.GROQ_API_KEY;
+    const transcript = "word ".repeat(100);
+    await expect(generateNotes(transcript, "Meeting", "groq")).rejects.toThrow(
+      "GROQ_API_KEY"
     );
   });
 });
