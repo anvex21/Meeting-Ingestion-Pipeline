@@ -3,30 +3,26 @@ import { resolve } from "path";
 
 config({ path: resolve(process.cwd(), ".env.local") });
 
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "../types/database";
+import { createSupabaseClient } from "../lib/supabase-factory";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  console.error("ERROR: Missing env vars.");
-  process.exit(1);
-}
-
-const supabase = createClient<Database>(supabaseUrl, supabaseKey);
+const supabase = createSupabaseClient();
 
 // Project definitions — each entry lists title keywords to match meetings against
 const PROJECT_DEFINITIONS = [
   {
-    name: "AI Development",
+    name: "edamame",
     org_name: "Internal",
     matchKeywords: ["AI TEAM"],
   },
   {
-    name: "Client Projects",
+    name: "gatekeeper",
     org_name: "External",
-    matchKeywords: ["Gatekeeper", "InSpace"],
+    matchKeywords: ["Gatekeeper"],
+  },
+  {
+    name: "inspace",
+    org_name: "External",
+    matchKeywords: ["InSpace"],
   },
 ];
 

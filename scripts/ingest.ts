@@ -3,22 +3,11 @@ import { resolve } from "path";
 
 config({ path: resolve(process.cwd(), ".env.local") });
 
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "../types/database";
+import { createSupabaseClient } from "../lib/supabase-factory";
 import { readMeetingsFromFolder } from "../lib/pdf-reader";
 import { chunkTranscript } from "../lib/chunker";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  console.error(
-    "ERROR: Missing env vars. Create .env.local with NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
-  );
-  process.exit(1);
-}
-
-const supabase = createClient<Database>(supabaseUrl, supabaseKey);
+const supabase = createSupabaseClient();
 
 const SAMPLES_FOLDER = resolve(process.cwd(), "meeting-samples");
 
@@ -37,6 +26,19 @@ async function ingestMeetings() {
   for (const { filename, meeting, charCount } of parsedMeetings) {
     console.log(`[${filename}] (${charCount.toLocaleString()} chars)`);
 
+    // Skip if a meeting with the same title AND date is already stored
+    const { data: existing } = await supabase
+      .from("meetings")
+      .select("id")
+      .eq("title", meeting.title)
+      .eq("meeting_date", meeting.meeting_date)
+      .maybeSingle();
+
+    if (existing) {
+      console.log(`   Skipping (already exists): ${meeting.title}`);
+      continue;
+    }
+
     const { data, error } = await supabase
       .from("meetings")
       .insert(meeting)
@@ -52,7 +54,7 @@ async function ingestMeetings() {
 
     const chunks = chunkTranscript(meeting.raw_transcript);
 
-    if (chunks.length > 1) {
+    if (chunks.length > 0) {
       const chunkRows = chunks.map((c) => ({
         meeting_id: data.id,
         chunk_index: c.chunk_index,

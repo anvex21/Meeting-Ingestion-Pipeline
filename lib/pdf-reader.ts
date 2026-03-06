@@ -45,10 +45,13 @@ function parseFilename(filename: string): { title: string; meeting_date: string 
     return { title, meeting_date: new Date().toISOString().split("T")[0] };
   }
 
-  // Infer year: if the month is ahead of the current month, it was last year
+  // Infer year: the meeting date is the most recent past occurrence of this month/day
   const now = new Date();
-  const currentMonth = now.getMonth() + 1; // 1-indexed
-  const year = monthNum > currentMonth ? now.getFullYear() - 1 : now.getFullYear();
+  const currentYear = now.getFullYear();
+  // Candidate: same year
+  const candidate = new Date(currentYear, monthNum - 1, day);
+  // If the candidate is in the future, the meeting was last year
+  const year = candidate > now ? currentYear - 1 : currentYear;
 
   const meeting_date = `${year}-${String(monthNum).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 

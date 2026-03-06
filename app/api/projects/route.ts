@@ -16,11 +16,19 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = await request.json();
-  const { name, org_name } = body;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const org_name = typeof body.org_name === "string" ? body.org_name.trim() : "";
 
   if (!name || !org_name) {
     return NextResponse.json(
       { error: "name and org_name are required" },
+      { status: 400 }
+    );
+  }
+
+  if (name.length > 100 || org_name.length > 100) {
+    return NextResponse.json(
+      { error: "name and org_name must be 100 characters or fewer" },
       { status: 400 }
     );
   }

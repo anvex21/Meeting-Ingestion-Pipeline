@@ -1,14 +1,6 @@
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/database";
+import { createSupabaseClient } from "./supabase-factory";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+export { createSupabaseClient };
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error(
-    "Missing Supabase environment variables. " +
-      "Ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are set in .env.local"
-  );
-}
-
-export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey);
+// Singleton for server components and API routes (env vars available at import time in Next.js)
+export const supabase = createSupabaseClient();

@@ -127,24 +127,27 @@ To assign meetings to projects, run:
 npm run seed-projects
 ```
 
-This creates two sample projects ("AI Development" and "Client Projects") and assigns each meeting based on title keywords. Expected output:
+This creates three projects (`edamame`, `gatekeeper`, `inspace`) and assigns each meeting based on title keywords. Safe to re-run — existing meetings are skipped. Expected output:
 
 ```
 Creating projects...
 
-  Project: AI Development (Internal) -- <uuid>
+  Project: edamame (Internal) -- <uuid>
     Assigned: AI TEAM MEETING
-  Project: Client Projects (External) -- <uuid>
+    Assigned: AI TEAM MEETING
+  Project: gatekeeper (External) -- <uuid>
     Assigned: Gatekeeper
+  Project: inspace (External) -- <uuid>
     Assigned: InSpace - проект за интериор
 
 Done. Current project assignments:
 
 Title                                   Project                  Org
 ───────────────────────────────────────────────────────────────────────────
-Gatekeeper                              Client Projects          External
-InSpace - проект за интериор            Client Projects          External
-AI TEAM MEETING                         AI Development           Internal
+Gatekeeper                              gatekeeper               External
+InSpace - проект за интериор            inspace                  External
+AI TEAM MEETING                         edamame                  Internal
+AI TEAM MEETING                         edamame                  Internal
 ───────────────────────────────────────────────────────────────────────────
 ```
 
@@ -191,7 +194,7 @@ Open [http://localhost:3000](http://localhost:3000) to see the meetings list.
   "projects": [
     {
       "id": "def456...",
-      "name": "AI Development",
+      "name": "edamame",
       "org_name": "Internal",
       "created_at": "2026-03-05T..."
     }
@@ -234,6 +237,7 @@ Long transcripts are automatically split into overlapping chunks using `lib/chun
 
 - **Default chunk size:** 1000 characters
 - **Overlap:** 100 characters (preserves context across chunk boundaries)
+- **Smart boundaries:** chunks break at paragraph (`\n\n`), then sentence (`. ? !`), then word — never mid-word or mid-sentence
 - Chunks are stored in the `transcript_chunks` table with a `chunk_index` for ordering
 
 ---

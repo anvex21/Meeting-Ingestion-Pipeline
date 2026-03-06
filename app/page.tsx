@@ -1,19 +1,6 @@
 import { supabase } from "@/lib/supabase";
+import type { Meeting, Project } from "@/types/database";
 import MeetingList from "@/app/components/MeetingList";
-
-interface Meeting {
-  id: string;
-  title: string;
-  meeting_date: string;
-  source: string;
-  project_id: string | null;
-}
-
-interface Project {
-  id: string;
-  name: string;
-  org_name: string;
-}
 
 async function getData() {
   const [meetingsRes, projectsRes] = await Promise.all([
